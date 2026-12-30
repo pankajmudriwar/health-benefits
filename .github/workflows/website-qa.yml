@@ -22,6 +22,13 @@ jobs:
           import assert from 'node:assert/strict';
           const browser=await chromium.launch();
           const url='https://pankajmudriwar.github.io/health-benefits/';
+          // Pages deploys independently of this workflow. Wait for the responsive fix to be live.
+          for(let i=0;i<24;i++) {
+            const css=await fetch(url+'style.css?qa='+Date.now()).then(r=>r.text());
+            if(css.includes('Responsive fit: keep decorative artwork')) break;
+            if(i===23) throw new Error('Updated stylesheet not deployed yet');
+            await new Promise(r=>setTimeout(r,5000));
+          }
           const failures=[];
           for (const [width,height] of [[1440,900],[1024,768],[768,1024],[390,844],[320,640]]) {
             const page=await browser.newPage({viewport:{width,height}});
@@ -36,6 +43,7 @@ jobs:
                 scroll:document.documentElement.scrollWidth,
                 width:document.documentElement.clientWidth,
                 cards:getComputedStyle(document.querySelector('.cards')).gridTemplateColumns,
+                overflow:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1||e.getBoundingClientRect().left< -1).slice(0,12).map(e=>({tag:e.tagName,cls:e.className,right:Math.round(e.getBoundingClientRect().right)})),
                 links:[...document.querySelectorAll('a[href^="#"]')].every(a=>!!document.querySelector(a.hash))
               }));
               console.log(width+'x'+height,JSON.stringify(layout));
