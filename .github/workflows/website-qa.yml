@@ -1,0 +1,65 @@
+name: WellSpring responsive QA
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/website-qa.yml'
+permissions:
+  contents: read
+jobs:
+  responsive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Install browser test library
+        run: npm install --no-save playwright
+      - name: Install headless Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Test public GitHub Pages site
+        run: |
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch();
+          const url='https://pankajmudriwar.github.io/health-benefits/';
+          const failures=[];
+          for (const [width,height] of [[1440,900],[1024,768],[768,1024],[390,844],[320,640]]) {
+            const page=await browser.newPage({viewport:{width,height}});
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.message));
+            page.on('response',r=>{if(r.url().startsWith(url)&&r.status()>=400)errors.push(r.status()+' '+r.url())});
+            try {
+              const resp=await page.goto(url,{waitUntil:'load'});
+              assert.equal(resp.status(),200);
+              await page.evaluate(()=>document.fonts.ready);
+              const layout=await page.evaluate(()=>({
+                scroll:document.documentElement.scrollWidth,
+                width:document.documentElement.clientWidth,
+                cards:getComputedStyle(document.querySelector('.cards')).gridTemplateColumns,
+                links:[...document.querySelectorAll('a[href^="#"]')].every(a=>!!document.querySelector(a.hash))
+              }));
+              console.log(width+'x'+height,JSON.stringify(layout));
+              assert.ok(layout.scroll<=layout.width+1,'Horizontal overflow: '+JSON.stringify(layout));
+              assert.ok(layout.links,'Missing anchor target');
+              if(width<=650) {
+                await page.locator('.menu').click();
+                assert.equal(await page.locator('.menu').getAttribute('aria-expanded'),'true');
+                assert.ok(await page.locator('#nav').isVisible());
+                await page.locator('#nav a').first().click();
+                assert.ok(!(await page.locator('#nav').isVisible()));
+              } else assert.ok(await page.locator('#nav').isVisible());
+              await page.locator('[data-habit=water]').check();
+              await page.locator('[data-habit=move]').check();
+              assert.equal(await page.locator('#progress-text').innerText(),'2 of 5 completed');
+              await page.reload();
+              assert.equal(await page.locator('#progress-text').innerText(),'2 of 5 completed');
+              await page.locator('#reset').click();
+              assert.equal(await page.locator('#progress-text').innerText(),'0 of 5 completed');
+              assert.deepEqual(errors,[]);
+              console.log('PASS '+width+'x'+height+': navigation, checklist, persistence, reset and no JavaScript errors');
+            } catch(e){failures.push(width+'x'+height+': '+e.message);console.log('FAIL',e.message)}
+            await page.close();
+          }
+          await browser.close();
+          assert.deepEqual(failures,[]);
+          JS
